@@ -9,8 +9,13 @@ PART_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=lib.sh
 source "$PART_DIR/lib.sh"
 
-if ! grep -q "JAVA_HOME" "$HOME/.bashrc"; then
-    echo 'export JAVA_HOME=$(dirname $(dirname $(readlink -f $(which java))))' >> "$HOME/.bashrc"
-    echo 'export PATH=$JAVA_HOME/bin:$PATH' >> "$HOME/.bashrc"
+# Calcolato dal java attivo a ogni shell, così segue l'aggiornamento del JDK.
+# Un JAVA_HOME già impostato dall'utente (es. un JDK diverso per le build
+# Android) ha la precedenza e resta com'è.
+write_bashrc_d java << 'EOF'
+if [ -z "${JAVA_HOME:-}" ] && command -v java >/dev/null; then
+    JAVA_HOME="$(dirname "$(dirname "$(readlink -f "$(command -v java)")")")"
+    export JAVA_HOME
 fi
-ok "JAVA_HOME configurato nel .bashrc"
+EOF
+ok "JAVA_HOME configurato (~/.bashrc.d/java.sh)"

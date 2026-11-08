@@ -8,9 +8,7 @@ PART_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=lib.sh
 source "$PART_DIR/lib.sh"
 
-if ! grep -q "Alias tool moderni" "$HOME/.bashrc"; then
-cat >> "$HOME/.bashrc" << 'EOF'
-
+write_bashrc_d cli-aliases << 'EOF'
 # ── Alias tool moderni ───────────────────────
 alias cat='bat --paging=never'
 alias ls='eza --icons'
@@ -20,5 +18,4 @@ alias ff='fd'
 alias rgs='rg'
 alias lg='lazygit'
 EOF
-fi
 ok "Alias tool moderni aggiunti"

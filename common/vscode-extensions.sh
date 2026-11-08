@@ -10,18 +10,22 @@ source "$PART_DIR/lib.sh"
 
 step "Estensioni VS Code"
 
+# PHP Tools (DEVSENSE) sostituisce Intelephense: insieme vanno in conflitto
+# (doppi suggerimenti e diagnostica). Formatta già lui: niente php-cs-fixer.
 EXTENSIONS=(
-    "bmewburn.vscode-intelephense-client"
+    "devsense.phptools-vscode"
     "xdebug.php-debug"
-    "junstyle.php-cs-fixer"
     "SanderRonde.phpstan-vscode"
     "onecentlin.phpunit-snippets"
-    "amiralizadeh9480.laravel-extra-intellisense"
-    "ryannaddy.laravel-artisan"
+    "laravel.vscode-laravel"
+    "onecentlin.laravel-blade"
+    "mikestead.dotenv"
+    "damms005.devdb"
     "eamodio.gitlens"
     "mhutchie.git-graph"
-    "ms-azuretools.vscode-docker"
+    "ms-azuretools.vscode-containers"
     "ms-vscode-remote.remote-containers"
+    "redhat.vscode-yaml"
     "dbaeumer.vscode-eslint"
     "esbenp.prettier-vscode"
     "bradlc.vscode-tailwindcss"
@@ -35,6 +39,6 @@ EXTENSIONS=(
 )
 
 for EXT in "${EXTENSIONS[@]}"; do
-    code --install-extension "$EXT" --force 2>/dev/null || true
+    code --install-extension "$EXT" --force || info "Estensione $EXT non installata"
 done
 ok "Estensioni VS Code installate"

@@ -21,7 +21,7 @@ source "$PART_DIR/lib.sh"
 if command -v dnf &>/dev/null; then
     PM_INSTALL="sudo dnf install -y"
 elif command -v apt &>/dev/null; then
-    sudo apt update
+    apt_update
     PM_INSTALL="sudo apt install -y"
 else
     echo "Package manager non supportato (serve dnf o apt)." >&2
@@ -37,10 +37,10 @@ ok "Dipendenze installate"
 step "Starship prompt"
 # Binario dalla release taggata invece di 'curl | sh' di uno script mutabile
 # che si auto-eleva a root. Coerente con lazygit.sh/mailpit.sh.
-if ! command -v starship &>/dev/null; then
-    # Versione pinnata + checksum: aggiornali insieme quando bumpi la release.
-    STARSHIP_VERSION="1.26.0"
-    STARSHIP_SHA256="b7c232b0e8249d8e55a40beb79c5c43a7d370f3f9408bd215deb0170daeaadf3"
+# Versione pinnata + checksum: aggiornali insieme quando bumpi la release.
+STARSHIP_VERSION="1.26.0"
+STARSHIP_SHA256="b7c232b0e8249d8e55a40beb79c5c43a7d370f3f9408bd215deb0170daeaadf3"
+if ! has_pinned_version /usr/local/bin/starship "$STARSHIP_VERSION"; then
     curl -fsSLo /tmp/starship.tar.gz \
         "https://github.com/starship/starship/releases/download/v${STARSHIP_VERSION}/starship-x86_64-unknown-linux-musl.tar.gz"
     verify_sha256 /tmp/starship.tar.gz "$STARSHIP_SHA256"
@@ -48,9 +48,9 @@ if ! command -v starship &>/dev/null; then
     sudo install /tmp/starship /usr/local/bin
     rm -f /tmp/starship.tar.gz /tmp/starship
 fi
-if ! grep -q "starship init" "$HOME/.bashrc"; then
-    echo 'eval "$(starship init bash)"' >> "$HOME/.bashrc"
-fi
+write_bashrc_d starship << 'EOF'
+eval "$(starship init bash)"
+EOF
 
 mkdir -p "$HOME/.config"
 backup_if_exists "$HOME/.config/starship.toml"
@@ -103,6 +103,7 @@ ok "Starship installato e configurato"
 # ── NERD FONT ─────────────────────────────────
 step "JetBrainsMono Nerd Font (icone per prompt e eza)"
 FONT_DIR="$HOME/.local/share/fonts/JetBrainsMonoNerd"
+FONT_OK=1
 if ! fc-list 2>/dev/null | grep -qi "JetBrainsMono Nerd"; then
     mkdir -p "$FONT_DIR"
     # Versione pinnata + checksum: aggiornali insieme quando bumpi la release.
@@ -115,16 +116,47 @@ if ! fc-list 2>/dev/null | grep -qi "JetBrainsMono Nerd"; then
         rm -f /tmp/JetBrainsMono.zip
         fc-cache -f "$HOME/.local/share/fonts" >/dev/null 2>&1
         ok "Nerd Font installata"
-        case "$(detect_desktop)" in
-            gnome) info "Imposta 'JetBrainsMono Nerd Font' come font del terminale (GNOME Terminal → Preferenze → profilo → Testo)" ;;
-            kde)   info "Imposta 'JetBrainsMono Nerd Font' come font del terminale (Konsole → Impostazioni → Modifica profilo → Aspetto)" ;;
-            *)     info "Imposta 'JetBrainsMono Nerd Font' come font del terminale" ;;
-        esac
     else
+        FONT_OK=0
         info "Download della Nerd Font fallito, saltato (scaricala da nerdfonts.com)"
     fi
 else
     ok "Nerd Font già presente"
+fi
+
+# Font del terminale via gsettings: Ptyxis (il terminale di default da Ubuntu
+# 25.10 e Fedora 41) e GNOME Terminal se presente, alla stessa dimensione del
+# monospace di sistema. Senza sessione grafica (bus D-Bus) non si salva nulla.
+TERMINAL_FONT_SET=0
+if [ "$FONT_OK" = 1 ] && command -v gsettings &>/dev/null && [ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ]; then
+    MONO_FONT="$(gsettings get org.gnome.desktop.interface monospace-font-name 2>/dev/null || true)"
+    FONT_SIZE="${MONO_FONT%\'}"
+    FONT_SIZE="${FONT_SIZE##* }"
+    [[ "$FONT_SIZE" =~ ^[0-9.]+$ ]] || FONT_SIZE=11
+    TERMINAL_FONT="JetBrainsMono Nerd Font $FONT_SIZE"
+
+    if gsettings list-keys org.gnome.Ptyxis &>/dev/null; then
+        gsettings set org.gnome.Ptyxis use-system-font false
+        gsettings set org.gnome.Ptyxis font-name "$TERMINAL_FONT"
+        TERMINAL_FONT_SET=1
+    fi
+    if gsettings list-keys org.gnome.Terminal.ProfilesList &>/dev/null; then
+        PROFILE_ID="$(gsettings get org.gnome.Terminal.ProfilesList default | tr -d "'")"
+        PROFILE_PATH="org.gnome.Terminal.Legacy.Profile:/org/gnome/terminal/legacy/profiles:/:${PROFILE_ID}/"
+        gsettings set "$PROFILE_PATH" use-system-font false
+        gsettings set "$PROFILE_PATH" font "$TERMINAL_FONT"
+        TERMINAL_FONT_SET=1
+    fi
+fi
+
+if [ "$TERMINAL_FONT_SET" = 1 ]; then
+    ok "Font del terminale impostato: $TERMINAL_FONT"
+elif [ "$FONT_OK" = 1 ]; then
+    case "$(detect_desktop)" in
+        gnome) info "Imposta 'JetBrainsMono Nerd Font' come font del terminale (Ptyxis o GNOME Terminal → Preferenze)" ;;
+        kde)   info "Imposta 'JetBrainsMono Nerd Font' come font del terminale (Konsole → Impostazioni → Modifica profilo → Aspetto)" ;;
+        *)     info "Imposta 'JetBrainsMono Nerd Font' come font del terminale" ;;
+    esac
 fi
 
 # ── TMUX ─────────────────────────────────────
@@ -201,7 +233,9 @@ echo -e "  ${GREEN}✓${NC} Tmux + config (~/.tmux.conf)"
 echo -e "  ${GREEN}✓${NC} TPM + tmux-resurrect + tmux-continuum"
 echo ""
 echo -e "  ${YELLOW}Da fare a mano:${NC}"
-echo -e "  • Imposta 'JetBrainsMono Nerd Font' come font del terminale"
+if [ "$TERMINAL_FONT_SET" != 1 ]; then
+    echo -e "  • Imposta 'JetBrainsMono Nerd Font' come font del terminale"
+fi
 echo -e "  • Ricarica la shell:  source ~/.bashrc"
 echo -e "  • In tmux, se i plugin non ci sono:  Ctrl-a + I"
 echo ""

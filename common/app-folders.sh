@@ -18,8 +18,18 @@ elif command -v gsettings &>/dev/null && [ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ];
     APPF_SCHEMA="org.gnome.desktop.app-folders"
     APPF_BASE="/org/gnome/desktop/app-folders/folders"
 
-    gsettings set "$APPF_SCHEMA" folder-children \
-        "['Sviluppo', 'Internet', 'Multimedia', 'Grafica', 'Ufficio', 'Sistema', 'Utilita']"
+    # Aggiunge le nostre cartelle a quelle esistenti invece di sostituire la
+    # lista: quelle create a mano dall'utente restano.
+    APPF_CHILDREN="$(gsettings get "$APPF_SCHEMA" folder-children)"
+    APPF_CHILDREN="${APPF_CHILDREN#@as }"
+    for id in Sviluppo Internet Multimedia Grafica Ufficio Sistema Utilita; do
+        case "$APPF_CHILDREN" in
+            *"'$id'"*) ;;
+            "[]") APPF_CHILDREN="['$id']" ;;
+            *)    APPF_CHILDREN="${APPF_CHILDREN%]}, '$id']" ;;
+        esac
+    done
+    gsettings set "$APPF_SCHEMA" folder-children "$APPF_CHILDREN"
 
     set_app_folder() {
         local id="$1" name="$2" cats="$3"

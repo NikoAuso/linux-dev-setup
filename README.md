@@ -12,34 +12,36 @@ in modo **idempotente** (rilanciabile senza rompere nulla).
 **Linguaggi e runtime**
 - PHP + estensioni (mbstring, xml, curl, zip, gd, intl, bcmath, opcache, pdo, mysql, pgsql, xdebug, redis, imagick, soap, bz2, sqlite)
 - `php.ini` di sviluppo pronto: Xdebug su `127.0.0.1:9003` (modo `trigger`), errori visibili, limiti alzati
-- Composer + tool globali: php-cs-fixer, PHPStan, Infection, PHPUnit (+ Pint e `laravel new` con `WITH_LARAVEL`)
+- Composer + Pint e `laravel new` globali (blocco `laravel`). PHPStan, PHPUnit, php-cs-fixer & co. vanno nel `require-dev` di ogni progetto: l'alias `stan` usa `./vendor/bin/phpstan`, così Larastan viene caricato
 - phpenv + php-build (per compilare/gestire più versioni di PHP)
-- Node.js LTS via nvm
+- Node.js LTS via nvm (default `lts/*`), nel PATH anche per app grafiche, IDE e `bash -lc`: nvm è caricato da `~/.profile` (`~/.bash_profile` su Fedora)
 - Python 3 + pip + pipx
 - Java (OpenJDK 25, con fallback)
 
 **Database e servizi**
-- MySQL Server
-- PostgreSQL
+- MySQL Server (l'autenticazione di root non viene toccata)
+- PostgreSQL, con un ruolo superuser per il tuo utente: `psql -d postgres` entra via socket senza password
 - Redis
-- Docker + Docker Compose (con rotazione dei log dei container)
+- Docker + Docker Compose (rotazione dei log dei container, porte pubblicate solo su `127.0.0.1`)
 - Docker Desktop (opt-in con `--dockerdesktop`, richiede KVM)
-- Apache (httpd/apache2) con moduli rewrite/ssl/headers
-- phpMyAdmin
-- Mailpit (email testing locale: UI su `:8025`, SMTP su `:1025`) — `mail()` di PHP ci finisce dentro
+- Apache (httpd/apache2) con moduli rewrite/ssl/headers, in ascolto solo su `127.0.0.1`
+- phpMyAdmin (accessibile solo da localhost)
+- Mailpit (email testing locale: UI su `127.0.0.1:8025`, SMTP su `:1025` raggiungibile anche dai container via `host.docker.internal`) — `mail()` di PHP ci finisce dentro
 
 **Strumenti da terminale**
-- Starship prompt + Tmux + Nerd Font (JetBrainsMono)
-- bat, eza, fzf, ripgrep, fd, jq, httpie, lazygit, git-delta, shellcheck
+- Starship prompt + Tmux + Nerd Font (JetBrainsMono, impostata come font di Ptyxis e GNOME Terminal)
+- bat, eza, fzf, ripgrep, fd, jq, httpie, sqlite3, lazygit, git-delta, shellcheck
 - gitleaks con hook pre-commit globale (`core.hooksPath`): blocca i commit che contengono segreti
 - direnv, mkcert (HTTPS locale), GitHub CLI (`gh`), act (GitHub Actions in locale)
-- `mycli` / `pgcli` via pipx (solo se il database corrispondente è attivo)
+- cloudflared: tunnel HTTPS verso i siti locali, es. per provarli dal telefono (`cloudflared tunnel --url http://localhost:8000`)
+- `mycli` / `pgcli` dal gestore pacchetti (solo se il database corrispondente è attivo)
 - Alias per git, Docker, Laravel e i tool moderni
 
 **Applicazioni desktop**
-- VS Code + estensioni (PHP, Laravel, Docker, Python, Java, ecc.)
-- JetBrains Toolbox (PhpStorm & co.)
-- Chrome, Postman, Telegram, VLC, MEGAsync + clipboard manager (GPaste su GNOME, su Plasma c'è già Klipper)
+- VS Code + estensioni (PHP Tools, Laravel, Blade, Docker, DevDB, Python, Java, ecc.)
+- JetBrains Toolbox (PhpStorm & co.) — opt-in con `--jetbrains`
+- Postman — opt-in con `--postman`
+- Chrome, Telegram, VLC, MEGAsync + clipboard manager (GPaste su GNOME, su Plasma c'è già Klipper)
 - Organizzazione automatica del menu applicazioni in cartelle (solo GNOME; Plasma raggruppa già per categoria)
 
 **Git**
@@ -70,14 +72,14 @@ Le opzioni servono soprattutto a togliere:
 ```bash
 bash setup-dev-fedora.sh --help          # elenco dei blocchi
 
-# solo PostgreSQL, senza app desktop né JetBrains
-bash setup-dev-fedora.sh --no-mysql --no-desktop --no-jetbrains
+# solo PostgreSQL, senza app desktop
+bash setup-dev-fedora.sh --no-mysql --no-desktop
 
 # ambiente minimo: niente desktop, niente IDE, niente phpenv
-bash setup-dev-ubuntu.sh --no-desktop --no-vscode --no-jetbrains --no-phpenv
+bash setup-dev-ubuntu.sh --no-desktop --no-vscode --no-phpenv
 
-# aggiungere un blocco opt-in (Docker Desktop, disattivo di default)
-bash setup-dev-ubuntu.sh --dockerdesktop
+# aggiungere i blocchi opt-in (disattivi di default)
+bash setup-dev-ubuntu.sh --jetbrains --postman --dockerdesktop
 ```
 
 | Blocco | Cosa comprende |
@@ -86,7 +88,7 @@ bash setup-dev-ubuntu.sh --dockerdesktop
 | `phpenv` | phpenv + php-build + dipendenze di compilazione |
 | `laravel` | Pint e `laravel/installer` globali |
 | `node` | Node.js LTS via nvm |
-| `python` | Python 3 + pip + pipx (mycli/pgcli) |
+| `python` | Python 3 + pip + pipx |
 | `java` | OpenJDK |
 | `mysql` | MySQL Server + mycli (su KDE usa il MariaDB preinstallato da Akonadi) |
 | `postgres` | PostgreSQL + pgcli |
@@ -97,9 +99,10 @@ bash setup-dev-ubuntu.sh --dockerdesktop
 | `phpmyadmin` | phpMyAdmin (forzato off senza `apache` o `mysql`) |
 | `mailpit` | Mailpit + `sendmail_path` di PHP |
 | `vscode` | VS Code + estensioni |
-| `jetbrains` | JetBrains Toolbox |
+| `jetbrains` | JetBrains Toolbox — **opt-in**, attiva con `--jetbrains` |
+| `postman` | Postman — **opt-in**, attiva con `--postman` |
 | `act` | act |
-| `desktop` | Chrome, Postman, Telegram, VLC, MEGAsync, clipboard manager (GPaste su GNOME, Klipper su Plasma) |
+| `desktop` | Chrome, Telegram, VLC, MEGAsync, clipboard manager (GPaste su GNOME, Klipper su Plasma) |
 
 `--<nome>` lo include esplicitamente, `--no-<nome>` lo esclude. Le stesse scelte si possono
 passare come variabili d'ambiente `WITH_<NOME>=0` (utile negli script); la riga di comando
@@ -126,6 +129,7 @@ common/                # logica condivisa tra le due distro
 ├── lazygit.sh         # lazygit dall'ultima release
 ├── gitleaks.sh        # gitleaks + hook pre-commit globale anti-segreti
 ├── act.sh             # act (GitHub Actions in locale)
+├── cloudflared.sh     # cloudflared (tunnel HTTPS verso i siti locali)
 ├── setup-terminal.sh  # Starship + Tmux + Nerd Font
 ├── vscode-extensions.sh
 ├── jetbrains-toolbox.sh # JetBrains Toolbox (checksum dall'API JetBrains)
@@ -141,8 +145,9 @@ differenze specifiche della distro (nomi pacchetti, gestore, servizi).
 ## Note
 
 - **Logging**: ogni esecuzione salva l'output completo in `setup-<distro>-<timestamp>.log`.
-- **Verifica**: alla fine `verify.sh` controlla che i comandi principali rispondano e che i servizi siano attivi, segnalando in giallo ciò che manca.
-- **Idempotenza**: pacchetti già presenti vengono saltati, le righe nel `.bashrc` vengono aggiunte una sola volta.
+- **Verifica**: alla fine `verify.sh` controlla che i comandi principali rispondano e che i servizi siano attivi, segnalando in giallo ciò che manca. Se un controllo fallisce lo script esce con codice diverso da 0 e il riepilogo non dichiara successo.
+- **Idempotenza**: pacchetti già presenti vengono saltati; i binari pinnati (mailpit, lazygit, gitleaks, act, starship, cloudflared) si reinstallano in `/usr/local/bin` solo se manca la versione pinnata, quindi alzare il pin aggiorna davvero. La configurazione della shell sta in file gestiti `~/.bashrc.d/<nome>.sh`, riscritti a ogni esecuzione e caricati da una riga in `~/.bashrc` (Fedora la ha già di default).
+- **Rete**: Apache, phpMyAdmin, la UI di Mailpit e le porte pubblicate dai container ascoltano solo su `127.0.0.1`. L'unica eccezione è l'SMTP di Mailpit (`0.0.0.0:1025`), che i container raggiungono via host-gateway. Per mostrare un sito a un altro dispositivo usa `cloudflared`.
 - **KDE Plasma**: dove Akonadi ha già installato MariaDB, il blocco `mysql` lo riusa invece di installare `mysql-server` (che sarebbe in conflitto), senza rimuovere il backend di KDE PIM.
 - **Azioni post-setup** suggerite a fine run: `sudo mysql_secure_installation`, eventuali versioni PHP extra con `phpenv install <versione>`.
 

@@ -22,7 +22,10 @@ fi
 info "Identità git: $(git config --global user.name) <$(git config --global user.email)>"
 
 git config --global init.defaultBranch main
-git config --global core.editor "code --wait"
+# Con --no-vscode l'editor scelto dall'utente (o il default di git) resta
+if [ "${WITH_VSCODE:-1}" = 1 ] && command -v code &>/dev/null; then
+    git config --global core.editor "code --wait"
+fi
 git config --global core.pager "delta"
 git config --global interactive.diffFilter "delta --color-only"
 git config --global delta.navigate true

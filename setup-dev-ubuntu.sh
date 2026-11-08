@@ -47,7 +47,7 @@ Architectures: $(dpkg --print-architecture)
 Signed-By: /etc/apt/keyrings/docker.asc
 EOF
     sudo rm -f /etc/apt/sources.list.d/docker.list
-    sudo apt update
+    apt_update
 }
 
 # Logging: salva tutto l'output (stdout+stderr) in un file con timestamp
@@ -60,7 +60,8 @@ backup_bashrc
 
 # ── AGGIORNAMENTO SISTEMA ─────────────────────
 step "Aggiornamento sistema"
-sudo apt update && sudo apt upgrade -y
+apt_update
+sudo apt upgrade -y
 ok "Sistema aggiornato"
 
 # ── STRUMENTI BASE ────────────────────────────
@@ -68,7 +69,7 @@ step "Strumenti base"
 sudo apt install -y \
     git curl wget unzip zip tar \
     build-essential \
-    openssl \
+    openssl jq \
     ca-certificates gnupg
 
 # fastfetch (sostituto moderno di neofetch, rimosso in Ubuntu 24.04+)
@@ -175,11 +176,9 @@ if [ "$WITH_PHPENV" = 1 ]; then
     done_item "phpenv + php-build (gestore versioni PHP)"
 fi
 
-part php-tools.sh
 if [ "$WITH_LARAVEL" = 1 ]; then
-    done_item "php-cs-fixer, PHPStan, Infection, PHPUnit, Pint, laravel/installer"
-else
-    done_item "php-cs-fixer, PHPStan, Infection, PHPUnit"
+    part php-tools.sh
+    done_item "Pint, laravel/installer (globali)"
 fi
 
 # ── NODE ─────────────────────────────────────
@@ -197,16 +196,8 @@ if [ "$WITH_PYTHON" = 1 ]; then
     sudo apt install -y pipx 2>/dev/null || pip3 install --user pipx --break-system-packages 2>/dev/null || pip3 install --user pipx
     pipx ensurepath >/dev/null 2>&1 || true
 
-    # Client CLI dei database, isolati da pipx (hanno dipendenze Python proprie)
-    if [ "$WITH_MYSQL" = 1 ]; then
-        pipx install mycli || info "mycli non installato"
-    fi
-    if [ "$WITH_POSTGRES" = 1 ]; then
-        pipx install pgcli || info "pgcli non installato"
-    fi
-
     ok "Python 3 installato"
-    done_item "Python 3 + pip + pipx (mycli/pgcli)"
+    done_item "Python 3 + pip + pipx"
 fi
 
 # ── JAVA (OpenJDK 25 LTS) ────────────────────
@@ -230,25 +221,34 @@ if [ "$WITH_MYSQL" = 1 ]; then
         sudo systemctl enable --now mariadb
         info "mariadb-server già presente (Akonadi/KDE): uso MariaDB invece di MySQL"
         ok "MariaDB attivo"
-        done_item "MariaDB Server (già presente, compatibile MySQL)"
+        done_item "MariaDB Server (già presente, compatibile MySQL) + mycli"
     else
         MYSQL_SERVICE=mysql
         sudo apt install -y mysql-server mysql-client
         sudo systemctl enable --now mysql
         ok "MySQL installato e avviato"
-        done_item "MySQL Server"
+        done_item "MySQL Server + mycli"
     fi
+    # Dal gestore pacchetti e non da pipx: i venv pipx si rompono quando la
+    # distro aggiorna Python.
+    sudo apt install -y mycli
     info "Esegui 'sudo mysql_secure_installation' per proteggere l'installazione"
 fi
 
 # ── POSTGRESQL ────────────────────────────────
 if [ "$WITH_POSTGRES" = 1 ]; then
     step "PostgreSQL"
-    sudo apt install -y postgresql postgresql-client postgresql-contrib
+    sudo apt install -y postgresql postgresql-client postgresql-contrib pgcli
     sudo systemctl enable --now postgresql
+    # Ruolo superuser con il nome dell'utente: psql e i progetti locali entrano
+    # via socket con l'autenticazione peer, senza password. 'cd /': psql
+    # avviserebbe di non poter entrare nella home, che postgres non legge.
+    if [ "$(cd / && sudo -u postgres psql -tA -v u="$USER" <<< "SELECT 1 FROM pg_roles WHERE rolname = :'u'")" != 1 ]; then
+        (cd / && sudo -u postgres createuser -s "$USER")
+    fi
     ok "PostgreSQL installato e avviato"
-    info "Accedi con: sudo -u postgres psql"
-    done_item "PostgreSQL"
+    info "Accedi con: psql -d postgres (ruolo $USER, senza password via socket)"
+    done_item "PostgreSQL + pgcli (ruolo $USER)"
 fi
 
 # ── DOCKER ───────────────────────────────────
@@ -257,24 +257,23 @@ if [ "$WITH_DOCKER" = 1 ]; then
     setup_docker_apt_repo
     sudo apt install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
 
-    # Rotazione dei log dei container: senza questa, un container loquace riempie
-    # /var/lib/docker fino a saturare il disco. Non tocca una config esistente.
-    if [ ! -f /etc/docker/daemon.json ]; then
-        sudo install -d /etc/docker
-        sudo tee /etc/docker/daemon.json > /dev/null << 'EOF'
-{
-  "log-driver": "json-file",
-  "log-opts": { "max-size": "10m", "max-file": "3" }
-}
-EOF
-    fi
-
+    # daemon.json: rotazione dei log (un container loquace satura /var/lib/docker)
+    # e porte pubblicate solo su 127.0.0.1, perché le regole iptables di Docker
+    # scavalcano il firewall e un '-p 3306:3306' finirebbe esposto sulla LAN.
+    # Le altre chiavi di un daemon.json esistente restano. Restart solo se cambia:
+    # ferma tutti i container.
+    sudo install -d /etc/docker
+    DAEMON_JSON_OLD="$(sudo cat /etc/docker/daemon.json 2>/dev/null || echo '{}')"
+    DAEMON_JSON_NEW="$(jq -S '{"log-driver": "json-file", "log-opts": {"max-size": "10m", "max-file": "3"}} + . + {"ip": "127.0.0.1"}' <<< "$DAEMON_JSON_OLD")"
     sudo systemctl enable --now docker
-    sudo systemctl restart docker
+    if [ "$DAEMON_JSON_NEW" != "$(jq -S . <<< "$DAEMON_JSON_OLD")" ]; then
+        sudo tee /etc/docker/daemon.json > /dev/null <<< "$DAEMON_JSON_NEW"
+        sudo systemctl restart docker
+    fi
     sudo usermod -aG docker "$USER"
     ok "Docker installato"
     info "Riavvia la sessione per usare Docker senza sudo"
-    done_item "Docker + Docker Compose (log rotation 10m x3)"
+    done_item "Docker + Docker Compose (log rotation 10m x3, porte su 127.0.0.1)"
 fi
 
 # ── DOCKER DESKTOP ────────────────────────────
@@ -316,9 +315,12 @@ if [ "$WITH_APACHE" = 1 ]; then
 </Directory>
 EOF
     sudo a2enconf dev-allowoverride
+
+    # Solo su localhost: i siti di sviluppo (e phpMyAdmin) non vanno sulla LAN
+    sudo sed -i -E 's/^(\s*)Listen (80|443)$/\1Listen 127.0.0.1:\2/' /etc/apache2/ports.conf
     sudo systemctl restart apache2
     ok "Apache2 installato e configurato"
-    done_item "Apache2 + moduli (rewrite, ssl, headers)"
+    done_item "Apache2 + moduli (rewrite, ssl, headers), solo su 127.0.0.1"
 fi
 
 # ── PHPMYADMIN ────────────────────────────────
@@ -338,6 +340,16 @@ if [ "$WITH_PHPMYADMIN" = 1 ]; then
 
     sudo apt install -y phpmyadmin
     sudo phpenmod mbstring
+
+    # Require local nel blocco principale di phpMyAdmin (quello del pacchetto non
+    # limita l'accesso). Drop-in invece di modificare /etc/phpmyadmin/apache.conf:
+    # è un conffile e un 'apt upgrade' si fermerebbe a chiedere quale tenere.
+    sudo tee /etc/apache2/conf-available/dev-phpmyadmin-local.conf > /dev/null << 'EOF'
+<Directory /usr/share/phpmyadmin>
+    Require local
+</Directory>
+EOF
+    sudo a2enconf dev-phpmyadmin-local
     sudo systemctl restart apache2
     ok "phpMyAdmin installato — accessibile su http://localhost/phpmyadmin"
     info "Login con credenziali MySQL. root usa auth_socket: imposta una password root con 'sudo mysql_secure_installation' o crea un utente dedicato per accedere"
@@ -358,23 +370,13 @@ sudo apt install -y \
     fzf \
     ripgrep \
     fd-find \
-    jq \
     httpie \
+    git-delta \
+    sqlite3 \
     shellcheck
 
 # eza — nei repo ufficiali Ubuntu da 24.04
 sudo apt install -y eza
-
-# git-delta — non nei repo ufficiali Ubuntu, va installato dal .deb di GitHub
-if ! command -v delta &>/dev/null; then
-    # Versione pinnata + checksum: aggiornali insieme quando bumpi la release.
-    DELTA_VERSION="0.19.2"
-    DELTA_SHA256="ea4f0222950ee750a3d38dd80d03bce4cee07a3f63928fc47548383bcaf23093"
-    curl -fsSLo /tmp/delta.deb "https://github.com/dandavison/delta/releases/download/${DELTA_VERSION}/git-delta_${DELTA_VERSION}_amd64.deb"
-    verify_sha256 /tmp/delta.deb "$DELTA_SHA256"
-    sudo dpkg -i /tmp/delta.deb
-    rm /tmp/delta.deb
-fi
 
 # Su Ubuntu 'bat' si chiama 'batcat' — creiamo il symlink
 if command -v batcat &>/dev/null && ! command -v bat &>/dev/null; then
@@ -388,17 +390,17 @@ fi
 
 part lazygit.sh
 part gitleaks.sh
+part cloudflared.sh
 
-# Configura fzf nel .bashrc
-if ! grep -q "fzf" "$HOME/.bashrc"; then
-    echo '[ -f /usr/share/doc/fzf/examples/key-bindings.bash ] && source /usr/share/doc/fzf/examples/key-bindings.bash' >> "$HOME/.bashrc"
-    echo '[ -f /usr/share/doc/fzf/examples/completion.bash ] && source /usr/share/doc/fzf/examples/completion.bash' >> "$HOME/.bashrc"
-fi
+write_bashrc_d fzf << 'EOF'
+[ -f /usr/share/doc/fzf/examples/key-bindings.bash ] && source /usr/share/doc/fzf/examples/key-bindings.bash
+[ -f /usr/share/doc/fzf/examples/completion.bash ] && source /usr/share/doc/fzf/examples/completion.bash
+EOF
 
 part cli-aliases.sh
 
-ok "bat, eza, fzf, ripgrep, fd, jq, httpie, lazygit, gitleaks, git-delta, shellcheck installati"
-done_item "bat, eza, fzf, ripgrep, fd, jq, httpie, lazygit, gitleaks (hook pre-commit), git-delta, shellcheck"
+ok "bat, eza, fzf, ripgrep, fd, jq, httpie, sqlite3, lazygit, gitleaks, cloudflared, git-delta, shellcheck installati"
+done_item "bat, eza, fzf, ripgrep, fd, jq, httpie, sqlite3, lazygit, gitleaks (hook pre-commit), cloudflared, git-delta, shellcheck"
 
 if [ "$WITH_ACT" = 1 ]; then
     part act.sh
@@ -410,14 +412,14 @@ if [ "$WITH_VSCODE" = 1 ]; then
     step "Visual Studio Code"
     sudo install -m 0755 -d /etc/apt/keyrings
     curl -fsSL https://packages.microsoft.com/keys/microsoft.asc \
-        | sudo gpg --dearmor -o /etc/apt/keyrings/microsoft.gpg
+        | sudo gpg --yes --dearmor -o /etc/apt/keyrings/microsoft.gpg
     sudo chmod a+r /etc/apt/keyrings/microsoft.gpg
 
     echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/microsoft.gpg] \
 https://packages.microsoft.com/repos/code stable main" \
         | sudo tee /etc/apt/sources.list.d/vscode.list > /dev/null
 
-    sudo apt update
+    apt_update
     sudo apt install -y code
     ok "VS Code installato"
 
@@ -443,7 +445,7 @@ curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg \
 sudo chmod go+r /usr/share/keyrings/githubcli-archive-keyring.gpg
 echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main" \
     | sudo tee /etc/apt/sources.list.d/github-cli.list > /dev/null
-sudo apt update
+apt_update
 sudo apt install -y gh
 ok "GitHub CLI installato — autenticati con: gh auth login"
 done_item "GitHub CLI (gh)"
@@ -451,9 +453,9 @@ done_item "GitHub CLI (gh)"
 # ── DIRENV ────────────────────────────────────
 step "direnv (variabili d'ambiente per progetto)"
 sudo apt install -y direnv
-if ! grep -q "direnv hook" "$HOME/.bashrc"; then
-    echo 'eval "$(direnv hook bash)"' >> "$HOME/.bashrc"
-fi
+write_bashrc_d direnv << 'EOF'
+eval "$(direnv hook bash)"
+EOF
 ok "direnv installato — crea un file .envrc nella cartella del progetto"
 done_item "direnv (env per progetto)"
 
@@ -464,7 +466,7 @@ part dev-aliases.sh
 
 # ── APP DESKTOP & EXTRA ───────────────────────
 if [ "$WITH_DESKTOP" = 1 ]; then
-    step "App desktop ed extra (Chrome, Postman, Telegram, VLC, MEGAsync, clipboard manager, git-filter-repo)"
+    step "App desktop ed extra (Chrome, Telegram, VLC, MEGAsync, clipboard manager, git-filter-repo)"
 
     # Ogni installazione qui è guardata con '|| info': sono app indipendenti e con
     # 'set -e' un singolo fallimento (una source apt rotta, uno snap ritirato)
@@ -486,26 +488,23 @@ if [ "$WITH_DESKTOP" = 1 ]; then
         info "Desktop non GNOME: GPaste saltato, Plasma usa Klipper"
     fi
 
-    # Google Chrome — repo ufficiale Google. 'apt update' esce non-zero se una
-    # qualunque altra source è rotta (PPA stantio, release EOL): senza guardia si
-    # porterebbe dietro tutto il resto del blocco.
+    # Google Chrome — repo ufficiale Google
     if ! command -v google-chrome &>/dev/null; then
         sudo install -m 0755 -d /etc/apt/keyrings
         curl -fsSL https://dl.google.com/linux/linux_signing_key.pub \
-            | sudo gpg --dearmor -o /etc/apt/keyrings/google-chrome.gpg
+            | sudo gpg --yes --dearmor -o /etc/apt/keyrings/google-chrome.gpg
         sudo chmod a+r /etc/apt/keyrings/google-chrome.gpg
         echo "deb [arch=amd64 signed-by=/etc/apt/keyrings/google-chrome.gpg] https://dl.google.com/linux/chrome/deb/ stable main" \
             | sudo tee /etc/apt/sources.list.d/google-chrome.list > /dev/null
-        sudo apt update || info "apt update con errori, proseguo"
+        apt_update
         sudo apt install -y google-chrome-stable || info "Google Chrome non installato"
     fi
 
-    # Postman e Telegram — via snap
+    # Telegram — via snap
     if command -v snap &>/dev/null; then
-        snap list postman &>/dev/null || sudo snap install postman || info "Postman (snap) saltato"
         snap list telegram-desktop &>/dev/null || sudo snap install telegram-desktop || info "Telegram (snap) saltato"
     else
-        info "snap non disponibile: Postman e Telegram saltati"
+        info "snap non disponibile: Telegram saltato"
     fi
 
     # MEGAsync — .deb ufficiale per la versione di Ubuntu in uso
@@ -522,14 +521,28 @@ if [ "$WITH_DESKTOP" = 1 ]; then
 
     ok "App desktop ed extra installate"
     if [ "${MEGA_SKIPPED:-0}" = "1" ]; then
-        done_item "Chrome, Postman, Telegram, VLC, ${CLIPBOARD}, git-filter-repo ${YELLOW}(MEGAsync saltato)${NC}"
+        done_item "Chrome, Telegram, VLC, ${CLIPBOARD}, git-filter-repo ${YELLOW}(MEGAsync saltato)${NC}"
     else
-        done_item "Chrome, Postman, Telegram, VLC, MEGAsync, ${CLIPBOARD}, git-filter-repo"
+        done_item "Chrome, Telegram, VLC, MEGAsync, ${CLIPBOARD}, git-filter-repo"
     fi
 
     part app-folders.sh || info "app-folders.sh non completato, proseguo"
     if [ "$DESKTOP_ENV" = gnome ]; then
         done_item "Menu applicazioni organizzato in cartelle per scopo"
+    fi
+fi
+
+# ── POSTMAN ───────────────────────────────────
+# Opt-in (--postman), via snap
+if [ "$WITH_POSTMAN" = 1 ]; then
+    step "Postman"
+    if ! command -v snap &>/dev/null; then
+        info "snap non disponibile: Postman saltato"
+    elif snap list postman &>/dev/null || sudo snap install postman; then
+        ok "Postman installato"
+        done_item "Postman"
+    else
+        info "Postman (snap) saltato"
     fi
 fi
 
@@ -540,10 +553,11 @@ if [ "$WITH_MYSQL" = 1 ];    then VERIFY_SERVICES+=("${MYSQL_SERVICE:-mysql}"); 
 if [ "$WITH_POSTGRES" = 1 ]; then VERIFY_SERVICES+=(postgresql); fi
 if [ "$WITH_DOCKER" = 1 ];   then VERIFY_SERVICES+=(docker); fi
 if [ "$WITH_REDIS" = 1 ];    then VERIFY_SERVICES+=(redis-server); fi
-part verify.sh "${VERIFY_SERVICES[@]}"
+VERIFY_STATUS=0
+part verify.sh "${VERIFY_SERVICES[@]}" || VERIFY_STATUS=$?
 
 # ── RIEPILOGO FINALE ─────────────────────────
-print_summary
+print_summary "$VERIFY_STATUS"
 echo -e "  ${YELLOW}Azioni post-riavvio:${NC}"
 if [ "$WITH_MYSQL" = 1 ]; then
     echo -e "  • sudo mysql_secure_installation"
@@ -554,3 +568,4 @@ fi
 echo ""
 echo -e "  ${CYAN}Riavvia il sistema per applicare tutte le modifiche.${NC}"
 echo ""
+exit "$VERIFY_STATUS"

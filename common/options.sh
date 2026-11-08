@@ -8,17 +8,17 @@
 #  Ogni blocco è attivo di default (il senso dello script è "un comando e hai
 #  tutto"), quindi le opzioni servono soprattutto a togliere:
 #      bash setup-dev-fedora.sh --no-mysql --no-desktop
-#      bash setup-dev-fedora.sh --laravel --no-jetbrains
+#      bash setup-dev-fedora.sh --jetbrains --postman
 #
 #  Equivalente via variabili d'ambiente (la riga di comando ha la precedenza):
 #      WITH_MYSQL=0 bash setup-dev-fedora.sh
 # ─────────────────────────────────────────────
 
 OPTION_NAMES=(terminal phpenv laravel node python java mysql postgres redis
-              docker dockerdesktop apache phpmyadmin mailpit vscode jetbrains act desktop)
+              docker dockerdesktop apache phpmyadmin mailpit vscode jetbrains postman act desktop)
 
 # Opzioni disattive di default: opt-in esplicito con --<nome>. Il resto è on.
-OPTION_DEFAULT_OFF=(dockerdesktop)
+OPTION_DEFAULT_OFF=(dockerdesktop jetbrains postman)
 
 # Nome dell'entrypoint che ci sta sourcando, letto qui: dentro una funzione
 # gli indici di BASH_SOURCE scalano e punterebbero a options.sh stesso.
@@ -40,7 +40,7 @@ Blocchi (tutti attivi di default, tranne quelli marcati opt-in):
   phpenv      phpenv + php-build + dipendenze di compilazione
   laravel     Pint e laravel/installer globali
   node        Node.js LTS via nvm
-  python      Python 3 + pip + pipx (mycli/pgcli)
+  python      Python 3 + pip + pipx
   java        OpenJDK
   mysql       MySQL Server + mycli
   postgres    PostgreSQL + pgcli
@@ -51,9 +51,10 @@ Blocchi (tutti attivi di default, tranne quelli marcati opt-in):
   phpmyadmin  phpMyAdmin (forzato off senza apache o mysql)
   mailpit     Mailpit (+ sendmail_path di PHP)
   vscode      VS Code + estensioni
-  jetbrains   JetBrains Toolbox
+  jetbrains   JetBrains Toolbox (opt-in) — usa --jetbrains
+  postman     Postman (opt-in) — usa --postman
   act         act (GitHub Actions in locale)
-  desktop     Chrome, Postman, Telegram, VLC, MEGAsync, GPaste
+  desktop     Chrome, Telegram, VLC, MEGAsync, GPaste
 
 Identità git (scritta solo se non già configurata):
   GIT_USER_NAME="Mario Rossi" GIT_USER_EMAIL=mario@example.com bash setup-dev-<distro>.sh

@@ -29,6 +29,20 @@ source "$COMMON_DIR/options.sh" "$@"
 # Esegue un file-parte comune dalla cartella common/
 part() { bash "$COMMON_DIR/$1" "${@:2}"; }
 
+# Flathub per le app che non sono nei repo Fedora. Idempotente, condiviso dai
+# blocchi 'desktop' (Telegram di riserva) e 'postman'.
+setup_flathub() {
+    sudo dnf install -y flatpak || info "flatpak non installato"
+    # 'sudo': i remote di sistema passano da polkit e senza agente attivo il
+    # comando fallirebbe (o resterebbe appeso a un dialog) portandosi via il resto.
+    sudo flatpak remote-add --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo \
+        || info "Flathub non aggiunto"
+    # Se i repo di terze parti sono stati abilitati in fase di installazione, Fedora
+    # aggiunge flathub *filtrato* alla propria allowlist: --if-not-exists non lo
+    # tocca (il remote esiste già) e le app risulterebbero introvabili.
+    sudo flatpak remote-modify --no-filter --enable flathub 2>/dev/null || true
+}
+
 # Logging: salva tutto l'output (stdout+stderr) in un file con timestamp
 LOG_FILE="$SETUP_DIR/setup-fedora-$(date +%Y%m%d_%H%M%S).log"
 exec > >(tee "$LOG_FILE") 2>&1
@@ -47,7 +61,7 @@ step "Strumenti base"
 sudo dnf install -y \
     git curl wget unzip zip tar \
     make gcc gcc-c++ kernel-devel \
-    openssl openssl-devel \
+    openssl openssl-devel jq \
     ca-certificates gnupg2
 
 # fastfetch — neofetch è stato rimosso da Fedora 38+
@@ -161,11 +175,9 @@ if [ "$WITH_PHPENV" = 1 ]; then
     done_item "phpenv + php-build (gestore versioni PHP)"
 fi
 
-part php-tools.sh
 if [ "$WITH_LARAVEL" = 1 ]; then
-    done_item "php-cs-fixer, PHPStan, Infection, PHPUnit, Pint, laravel/installer"
-else
-    done_item "php-cs-fixer, PHPStan, Infection, PHPUnit"
+    part php-tools.sh
+    done_item "Pint, laravel/installer (globali)"
 fi
 
 # ── NODE ─────────────────────────────────────
@@ -184,16 +196,8 @@ if [ "$WITH_PYTHON" = 1 ]; then
     sudo dnf install -y pipx 2>/dev/null || pip3 install --user pipx --break-system-packages 2>/dev/null || pip3 install --user pipx
     pipx ensurepath >/dev/null 2>&1 || true
 
-    # Client CLI dei database, isolati da pipx (hanno dipendenze Python proprie)
-    if [ "$WITH_MYSQL" = 1 ]; then
-        pipx install mycli || info "mycli non installato"
-    fi
-    if [ "$WITH_POSTGRES" = 1 ]; then
-        pipx install pgcli || info "pgcli non installato"
-    fi
-
     ok "Python 3 installato"
-    done_item "Python 3 + pip + pipx (mycli/pgcli)"
+    done_item "Python 3 + pip + pipx"
 fi
 
 # ── JAVA (OpenJDK 25 LTS) ────────────────────
@@ -217,21 +221,24 @@ if [ "$WITH_MYSQL" = 1 ]; then
         sudo systemctl enable --now mariadb
         info "mariadb-server già presente (Akonadi/KDE): uso MariaDB invece di MySQL"
         ok "MariaDB attivo"
-        done_item "MariaDB Server (già presente, compatibile MySQL)"
+        done_item "MariaDB Server (già presente, compatibile MySQL) + mycli"
     else
         MYSQL_SERVICE=mysqld
         sudo dnf install -y mysql-server mysql
         sudo systemctl enable --now mysqld
         ok "MySQL installato e avviato"
-        done_item "MySQL Server"
+        done_item "MySQL Server + mycli"
     fi
+    # Dal gestore pacchetti e non da pipx: i venv pipx si rompono quando la
+    # distro aggiorna Python.
+    sudo dnf install -y mycli
     info "Esegui 'sudo mysql_secure_installation' per proteggere l'installazione"
 fi
 
 # ── POSTGRESQL ────────────────────────────────
 if [ "$WITH_POSTGRES" = 1 ]; then
     step "PostgreSQL"
-    sudo dnf install -y postgresql postgresql-server postgresql-contrib
+    sudo dnf install -y postgresql postgresql-server postgresql-contrib pgcli
     # initdb solo se la data dir è vuota: initdb rifiuta una cartella non vuota,
     # quindi controllare l'assenza di PG_VERSION non basta (una init interrotta la
     # lascia popolata a metà). Se serve ripartire da una init rotta:
@@ -240,9 +247,15 @@ if [ "$WITH_POSTGRES" = 1 ]; then
         sudo postgresql-setup --initdb
     fi
     sudo systemctl enable --now postgresql
+    # Ruolo superuser con il nome dell'utente: psql e i progetti locali entrano
+    # via socket con l'autenticazione peer, senza password. 'cd /': psql
+    # avviserebbe di non poter entrare nella home, che postgres non legge.
+    if [ "$(cd / && sudo -u postgres psql -tA -v u="$USER" <<< "SELECT 1 FROM pg_roles WHERE rolname = :'u'")" != 1 ]; then
+        (cd / && sudo -u postgres createuser -s "$USER")
+    fi
     ok "PostgreSQL installato e avviato"
-    info "Accedi con: sudo -u postgres psql"
-    done_item "PostgreSQL"
+    info "Accedi con: psql -d postgres (ruolo $USER, senza password via socket)"
+    done_item "PostgreSQL + pgcli (ruolo $USER)"
 fi
 
 # ── DOCKER ───────────────────────────────────
@@ -254,24 +267,23 @@ if [ "$WITH_DOCKER" = 1 ]; then
         -o /etc/yum.repos.d/docker-ce.repo
     sudo dnf install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
 
-    # Rotazione dei log dei container: senza questa, un container loquace riempie
-    # /var/lib/docker fino a saturare il disco. Non tocca una config esistente.
-    if [ ! -f /etc/docker/daemon.json ]; then
-        sudo install -d /etc/docker
-        sudo tee /etc/docker/daemon.json > /dev/null << 'EOF'
-{
-  "log-driver": "json-file",
-  "log-opts": { "max-size": "10m", "max-file": "3" }
-}
-EOF
-    fi
-
+    # daemon.json: rotazione dei log (un container loquace satura /var/lib/docker)
+    # e porte pubblicate solo su 127.0.0.1, perché le regole iptables di Docker
+    # scavalcano il firewall e un '-p 3306:3306' finirebbe esposto sulla LAN.
+    # Le altre chiavi di un daemon.json esistente restano. Restart solo se cambia:
+    # ferma tutti i container.
+    sudo install -d /etc/docker
+    DAEMON_JSON_OLD="$(sudo cat /etc/docker/daemon.json 2>/dev/null || echo '{}')"
+    DAEMON_JSON_NEW="$(jq -S '{"log-driver": "json-file", "log-opts": {"max-size": "10m", "max-file": "3"}} + . + {"ip": "127.0.0.1"}' <<< "$DAEMON_JSON_OLD")"
     sudo systemctl enable --now docker
-    sudo systemctl restart docker
+    if [ "$DAEMON_JSON_NEW" != "$(jq -S . <<< "$DAEMON_JSON_OLD")" ]; then
+        sudo tee /etc/docker/daemon.json > /dev/null <<< "$DAEMON_JSON_NEW"
+        sudo systemctl restart docker
+    fi
     sudo usermod -aG docker "$USER"
     ok "Docker installato"
     info "Riavvia la sessione per usare Docker senza sudo"
-    done_item "Docker + Docker Compose (log rotation 10m x3)"
+    done_item "Docker + Docker Compose (log rotation 10m x3, porte su 127.0.0.1)"
 fi
 
 # ── DOCKER DESKTOP ────────────────────────────
@@ -312,11 +324,10 @@ if [ "$WITH_APACHE" = 1 ]; then
     sudo setsebool -P httpd_can_network_connect_db 1
     sudo setsebool -P httpd_enable_homedirs 1
     sudo setsebool -P httpd_read_user_content 1
-    # Nessuna apertura del firewall: lo sviluppo locale usa il loopback (localhost),
-    # che non passa dal firewall. Aprire http/https esporrebbe i siti dev e phpMyAdmin
-    # a tutta la LAN. Per abilitare di proposito i test da altri dispositivi:
-    #   sudo firewall-cmd --permanent --add-service=http --add-service=https
-    #   sudo firewall-cmd --reload
+    # In ascolto solo su localhost: i siti di sviluppo (e phpMyAdmin) non vanno
+    # sulla LAN, firewall o no. Per i test da altri dispositivi c'è cloudflared.
+    sudo sed -i 's/^Listen 80$/Listen 127.0.0.1:80/' /etc/httpd/conf/httpd.conf
+    sudo sed -i 's/^Listen 443 https$/Listen 127.0.0.1:443 https/' /etc/httpd/conf.d/ssl.conf
 
     # Abilita .htaccess (AllowOverride All) SOLO per la DocumentRoot, con un drop-in
     # in conf.d. Evita il 'sed' globale su httpd.conf che allargava l'override anche
@@ -329,12 +340,13 @@ if [ "$WITH_APACHE" = 1 ]; then
 EOF
     sudo systemctl restart httpd
     ok "Apache (httpd) installato e configurato"
-    done_item "Apache (httpd) + mod_rewrite + mod_ssl"
+    done_item "Apache (httpd) + mod_rewrite + mod_ssl, solo su 127.0.0.1"
 fi
 
 # ── PHPMYADMIN ────────────────────────────────
 if [ "$WITH_PHPMYADMIN" = 1 ]; then
     step "phpMyAdmin"
+    # La conf del pacchetto (/etc/httpd/conf.d/phpMyAdmin.conf) ha già Require local
     sudo dnf install -y phpMyAdmin
     sudo systemctl restart httpd
     ok "phpMyAdmin installato — accessibile su http://localhost/phpMyAdmin"
@@ -359,24 +371,24 @@ sudo dnf install -y \
     fzf \
     ripgrep \
     fd-find \
-    jq \
     httpie \
     git-delta \
+    sqlite \
     ShellCheck
 
 part lazygit.sh
 part gitleaks.sh
+part cloudflared.sh
 
-# Configura fzf nel .bashrc
-if ! grep -q "fzf" "$HOME/.bashrc"; then
-    echo '[ -f /usr/share/fzf/shell/key-bindings.bash ] && source /usr/share/fzf/shell/key-bindings.bash' >> "$HOME/.bashrc"
-    echo '[ -f /usr/share/fzf/shell/completion.bash ] && source /usr/share/fzf/shell/completion.bash' >> "$HOME/.bashrc"
-fi
+write_bashrc_d fzf << 'EOF'
+[ -f /usr/share/fzf/shell/key-bindings.bash ] && source /usr/share/fzf/shell/key-bindings.bash
+[ -f /usr/share/fzf/shell/completion.bash ] && source /usr/share/fzf/shell/completion.bash
+EOF
 
 part cli-aliases.sh
 
-ok "bat, eza, fzf, ripgrep, fd, jq, httpie, lazygit, gitleaks, git-delta, shellcheck installati"
-done_item "bat, eza, fzf, ripgrep, fd, jq, httpie, lazygit, gitleaks (hook pre-commit), git-delta, shellcheck"
+ok "bat, eza, fzf, ripgrep, fd, jq, httpie, sqlite3, lazygit, gitleaks, cloudflared, git-delta, shellcheck installati"
+done_item "bat, eza, fzf, ripgrep, fd, jq, httpie, sqlite3, lazygit, gitleaks (hook pre-commit), cloudflared, git-delta, shellcheck"
 
 if [ "$WITH_ACT" = 1 ]; then
     part act.sh
@@ -424,9 +436,9 @@ done_item "GitHub CLI (gh)"
 # ── DIRENV ────────────────────────────────────
 step "direnv (variabili d'ambiente per progetto)"
 sudo dnf install -y direnv
-if ! grep -q "direnv hook" "$HOME/.bashrc"; then
-    echo 'eval "$(direnv hook bash)"' >> "$HOME/.bashrc"
-fi
+write_bashrc_d direnv << 'EOF'
+eval "$(direnv hook bash)"
+EOF
 ok "direnv installato — crea un file .envrc nella cartella del progetto"
 done_item "direnv (env per progetto)"
 
@@ -437,7 +449,7 @@ part dev-aliases.sh
 
 # ── APP DESKTOP & EXTRA ───────────────────────
 if [ "$WITH_DESKTOP" = 1 ]; then
-    step "App desktop ed extra (Chrome, Postman, Telegram, VLC, MEGAsync, clipboard manager, git-filter-repo)"
+    step "App desktop ed extra (Chrome, Telegram, VLC, MEGAsync, clipboard manager, git-filter-repo)"
 
     # Ogni installazione qui è guardata con '|| info': sono app indipendenti e con
     # 'set -e' un singolo fallimento (repo di terze parti giù, pacchetto rinominato)
@@ -483,21 +495,8 @@ EOF
     fi
 
     # Telegram — nei repo Fedora, fallback su Flatpak
-    sudo dnf install -y telegram-desktop 2>/dev/null || TELEGRAM_FLATPAK=1
-
-    # Postman — non nei repo Fedora: via Flatpak (Flathub)
-    sudo dnf install -y flatpak || info "flatpak non installato"
-    # 'sudo': i remote di sistema passano da polkit e senza agente attivo il
-    # comando fallirebbe (o resterebbe appeso a un dialog) portandosi via il resto.
-    sudo flatpak remote-add --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo \
-        || info "Flathub non aggiunto"
-    # Se i repo di terze parti sono stati abilitati in fase di installazione, Fedora
-    # aggiunge flathub *filtrato* alla propria allowlist: --if-not-exists non lo
-    # tocca (il remote esiste già) e Postman risulterebbe introvabile.
-    sudo flatpak remote-modify --no-filter --enable flathub 2>/dev/null || true
-
-    sudo flatpak install -y --noninteractive flathub com.getpostman.Postman || info "Postman (Flatpak) saltato"
-    if [ "${TELEGRAM_FLATPAK:-0}" = "1" ]; then
+    if ! sudo dnf install -y telegram-desktop 2>/dev/null; then
+        setup_flathub
         sudo flatpak install -y --noninteractive flathub org.telegram.desktop || info "Telegram saltato"
     fi
 
@@ -540,14 +539,27 @@ EOF
 
     ok "App desktop ed extra installate"
     if [ "${MEGA_SKIPPED:-0}" = "1" ]; then
-        done_item "Chrome, Postman, Telegram, VLC, ${CLIPBOARD}, git-filter-repo ${YELLOW}(MEGAsync saltato)${NC}"
+        done_item "Chrome, Telegram, VLC, ${CLIPBOARD}, git-filter-repo ${YELLOW}(MEGAsync saltato)${NC}"
     else
-        done_item "Chrome, Postman, Telegram, VLC, MEGAsync, ${CLIPBOARD}, git-filter-repo"
+        done_item "Chrome, Telegram, VLC, MEGAsync, ${CLIPBOARD}, git-filter-repo"
     fi
 
     part app-folders.sh || info "app-folders.sh non completato, proseguo"
     if [ "$DESKTOP_ENV" = gnome ]; then
         done_item "Menu applicazioni organizzato in cartelle per scopo"
+    fi
+fi
+
+# ── POSTMAN ───────────────────────────────────
+# Opt-in (--postman). Non è nei repo Fedora: via Flatpak (Flathub)
+if [ "$WITH_POSTMAN" = 1 ]; then
+    step "Postman"
+    setup_flathub
+    if sudo flatpak install -y --noninteractive flathub com.getpostman.Postman; then
+        ok "Postman installato"
+        done_item "Postman"
+    else
+        info "Postman (Flatpak) saltato"
     fi
 fi
 
@@ -558,10 +570,11 @@ if [ "$WITH_MYSQL" = 1 ];    then VERIFY_SERVICES+=("${MYSQL_SERVICE:-mysqld}");
 if [ "$WITH_POSTGRES" = 1 ]; then VERIFY_SERVICES+=(postgresql); fi
 if [ "$WITH_DOCKER" = 1 ];   then VERIFY_SERVICES+=(docker); fi
 if [ "$WITH_REDIS" = 1 ];    then VERIFY_SERVICES+=(redis); fi
-part verify.sh "${VERIFY_SERVICES[@]}"
+VERIFY_STATUS=0
+part verify.sh "${VERIFY_SERVICES[@]}" || VERIFY_STATUS=$?
 
 # ── RIEPILOGO FINALE ─────────────────────────
-print_summary
+print_summary "$VERIFY_STATUS"
 echo -e "  ${YELLOW}Azioni post-riavvio:${NC}"
 if [ "$WITH_MYSQL" = 1 ]; then
     echo -e "  • sudo mysql_secure_installation"
@@ -572,3 +585,4 @@ fi
 echo ""
 echo -e "  ${CYAN}Riavvia il sistema per applicare tutte le modifiche.${NC}"
 echo ""
+exit "$VERIFY_STATUS"

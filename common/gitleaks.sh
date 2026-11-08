@@ -8,12 +8,13 @@ PART_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=lib.sh
 source "$PART_DIR/lib.sh"
 
-if command -v gitleaks &>/dev/null; then
-    ok "gitleaks già installato"
+# Versione pinnata + checksum: aggiornali insieme quando bumpi la release.
+GITLEAKS_VERSION="8.30.1"
+GITLEAKS_SHA256="551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb"
+
+if has_pinned_version /usr/local/bin/gitleaks "$GITLEAKS_VERSION"; then
+    ok "gitleaks $GITLEAKS_VERSION già installato"
 else
-    # Versione pinnata + checksum: aggiornali insieme quando bumpi la release.
-    GITLEAKS_VERSION="8.30.1"
-    GITLEAKS_SHA256="551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb"
     # Cartella privata, non /tmp condivisa: il binario estratto finisce in
     # /usr/local/bin via sudo e nessun altro utente deve poterlo sostituire.
     TMP_DIR="$(mktemp -d)"

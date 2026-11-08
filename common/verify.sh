@@ -4,7 +4,8 @@
 # Controlla che i comandi principali rispondano e che i servizi siano attivi.
 # I servizi da controllare si passano come argomenti (specifici per distro).
 # I comandi opzionali seguono i flag WITH_* esportati da common/options.sh.
-# NON usa 'set -e': un controllo fallito deve segnalare, non abortire.
+# NON usa 'set -e': un controllo fallito deve segnalare, non abortire. L'exit
+# code finale è 1 se almeno un controllo è fallito.
 # Esegui con: bash verify.sh [servizio ...]
 
 set -o pipefail
@@ -60,15 +61,17 @@ present() {
 check git --version
 check php --version
 check composer --version
-check phpstan --version
 check jq --version
 check delta --version
 check gh --version
 check mkcert -version
 check direnv --version
 check shellcheck --version
+check sqlite3 --version
 check lazygit --version
 check gitleaks version
+check cloudflared --version
+present "php.ini di sviluppo (99-dev.ini caricato)" sh -c 'php --ini | grep -q 99-dev.ini'
 
 # ── Opzionali (seguono i flag WITH_*) ─────────
 check_if "${WITH_TERMINAL:-1}"  starship --version
@@ -83,19 +86,23 @@ check_if "${WITH_JAVA:-1}"      java -version
 # Il client può essere 'mysql' o 'mariadb' (MariaDB recente non installa il symlink)
 if [ "${WITH_MYSQL:-1}" = 1 ]; then
     if command -v mysql >/dev/null 2>&1; then check mysql --version; else check mariadb --version; fi
+    check mycli --version
 fi
 check_if "${WITH_POSTGRES:-1}"  psql --version
+check_if "${WITH_POSTGRES:-1}"  pgcli --version
 check_if "${WITH_REDIS:-1}"     redis-cli --version
 check_if "${WITH_DOCKER:-1}"    docker --version
-check_if "${WITH_MAILPIT:-1}"   mailpit version
+if [ "${WITH_DOCKER:-1}" = 1 ]; then
+    present "docker daemon.json (porte pubblicate su 127.0.0.1)" jq -e '.ip == "127.0.0.1"' /etc/docker/daemon.json
+fi
+# Il binario che usa il servizio, non un eventuale mailpit altrove nel PATH
+check_if "${WITH_MAILPIT:-1}"   /usr/local/bin/mailpit version --no-release-check
 # Mailpit gira come servizio utente, non di sistema: va interrogato con --user.
+# Si controlla anche il binario di ExecStart: se manca, systemd lo riavvia in loop.
 if [ "${WITH_MAILPIT:-1}" = 1 ]; then
-    if systemctl --user is-active --quiet mailpit; then
-        ok "servizio utente attivo: mailpit"
-    else
-        info "servizio utente NON attivo: mailpit"
-        FAIL=1
-    fi
+    MAILPIT_EXEC="$(systemctl --user show -P ExecStart mailpit 2>/dev/null | sed -n 's/^{ path=\([^ ;]*\).*/\1/p')"
+    present "servizio utente mailpit (attivo, ${MAILPIT_EXEC:-ExecStart sconosciuto})" \
+        sh -c 'systemctl --user is-active --quiet mailpit && [ -x "$1" ]' _ "$MAILPIT_EXEC"
 fi
 check_if "${WITH_VSCODE:-1}"    code --version
 check_if "${WITH_ACT:-1}"       act --version
@@ -106,14 +113,18 @@ if [ "${WITH_DESKTOP:-1}" = 1 ]; then
     present "google-chrome"   command -v google-chrome
     present "vlc"             command -v vlc
     present "megasync"        command -v megasync
-    # Su Fedora è un modulo Python esposto come sottocomando git, non un binario
-    present "git-filter-repo" sh -c 'command -v git-filter-repo || git filter-repo --version'
+    # Eseguito davvero: un git-filter-repo rotto (es. venv pipx orfano) che fa
+    # ombra a quello di sistema passerebbe un semplice 'command -v'.
+    present "git-filter-repo" git filter-repo --version
     # Il pacchetto Fedora installa /usr/bin/Telegram; il fallback è il Flatpak
     present "telegram"        sh -c 'command -v Telegram || command -v telegram-desktop || flatpak info org.telegram.desktop'
-    present "postman"         sh -c 'flatpak info com.getpostman.Postman || command -v postman'
     if [ "$(detect_desktop)" = gnome ]; then
         present "gpaste"      command -v gpaste-client
     fi
+fi
+
+if [ "${WITH_POSTMAN:-0}" = 1 ]; then
+    present "postman"         sh -c 'flatpak info com.getpostman.Postman || command -v postman'
 fi
 
 # Docker Desktop gira come user service e non ha un 'docker-desktop --version'
@@ -130,7 +141,7 @@ fi
 # Toolbox non si interroga da CLI (aprirebbe la GUI): si verifica il binario.
 # La voce di menu è a parte: il tarball la contiene ma non la installa, e senza
 # quella Toolbox risulta invisibile tra le applicazioni.
-if [ "${WITH_JETBRAINS:-1}" = 1 ]; then
+if [ "${WITH_JETBRAINS:-0}" = 1 ]; then
     present "jetbrains-toolbox" test -x "$HOME/.local/share/JetBrains/Toolbox/bin/jetbrains-toolbox"
     present "jetbrains-toolbox (voce di menu)" test -f "$HOME/.local/share/applications/jetbrains-toolbox.desktop"
 fi
@@ -150,3 +161,4 @@ if [ "$FAIL" = 0 ]; then
 else
     info "Alcuni controlli non superati: rivedi le righe sopra"
 fi
+exit "$FAIL"

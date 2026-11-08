@@ -8,10 +8,10 @@ PART_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=lib.sh
 source "$PART_DIR/lib.sh"
 
-step "Alias sviluppo nel .bashrc"
-if ! grep -q "Alias sviluppo" "$HOME/.bashrc"; then
-cat >> "$HOME/.bashrc" << 'EOF'
-
+step "Alias sviluppo (~/.bashrc.d)"
+# PHPStan e php-cs-fixer sono quelli del progetto: il PHPStan globale non
+# caricherebbe Larastan né le estensioni dichiarate in composer.json.
+write_bashrc_d dev-aliases << 'EOF'
 # ── Alias sviluppo ───────────────────────────
 alias gs='git status -sb'
 alias ga='git add'
@@ -22,11 +22,10 @@ alias art='php artisan'
 alias sail='./vendor/bin/sail'
 alias dc='docker compose'
 alias dps='docker ps --format "table {{.Names}}\t{{.Status}}\t{{.Ports}}"'
-alias phpcs='php-cs-fixer fix'
-alias stan='phpstan analyse'
+alias phpcs='./vendor/bin/php-cs-fixer fix'
+alias stan='./vendor/bin/phpstan analyse'
 alias pint='./vendor/bin/pint'
 alias pest='./vendor/bin/pest'
 alias pu='./vendor/bin/phpunit'
 EOF
-fi
 ok "Alias aggiunti"

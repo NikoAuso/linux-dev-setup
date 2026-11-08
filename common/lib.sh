@@ -23,11 +23,17 @@ info() { echo -e "  ${YELLOW}→${NC} $1"; }
 # riepilogo resta veritiero anche quando qualcosa è disattivato via WITH_*.
 SUMMARY=()
 done_item() { SUMMARY+=("$1"); }
+# Con la verifica fallita (argomento diverso da 0) il titolo non dichiara successo.
 print_summary() {
+    local title="Setup completato con successo!" color="$GREEN"
+    if [ "${1:-0}" != 0 ]; then
+        title="Setup terminato, ma la verifica ha trovato problemi (vedi sopra)"
+        color="$YELLOW"
+    fi
     echo ""
-    echo -e "${GREEN}═══════════════════════════════════════${NC}"
-    echo -e "${GREEN}  Setup completato con successo!${NC}"
-    echo -e "${GREEN}═══════════════════════════════════════${NC}"
+    echo -e "${color}═══════════════════════════════════════${NC}"
+    echo -e "${color}  ${title}${NC}"
+    echo -e "${color}═══════════════════════════════════════${NC}"
     echo ""
     echo -e "  ${CYAN}Installato:${NC}"
     local item
@@ -45,6 +51,32 @@ backup_if_exists() {
 }
 
 backup_bashrc() { backup_if_exists "$HOME/.bashrc"; }
+
+# Configurazione della shell: ogni modulo ha il proprio file in ~/.bashrc.d,
+# riscritto a ogni esecuzione con il contenuto letto da stdin. Le righe accodate
+# a ~/.bashrc con guardie grep saltavano l'aggiornamento appena la stringa
+# cercata compariva per altri motivi.
+write_bashrc_d() {
+    mkdir -p "$HOME/.bashrc.d"
+    cat > "$HOME/.bashrc.d/$1.sh"
+    # Il .bashrc di default di Fedora carica già ~/.bashrc.d: niente doppione
+    if ! grep -qF '.bashrc.d' "$HOME/.bashrc" 2>/dev/null; then
+        cat >> "$HOME/.bashrc" << 'EOF'
+
+# Configurazioni in ~/.bashrc.d (un file per strumento, scritti da linux-dev-setup)
+for rc in ~/.bashrc.d/*.sh; do
+    [ -f "$rc" ] && . "$rc"
+done
+unset rc
+EOF
+    fi
+}
+
+# Una source apt di terze parti rotta (PPA stantio, repo giù) fa uscire
+# 'apt update' con errore: con 'set -e' fermerebbe tutto lo script.
+apt_update() {
+    sudo apt update || info "apt update con errori (una source è rotta?): proseguo con gli indici disponibili"
+}
 
 # Rileva il desktop environment attivo, normalizzato a: gnome | kde | "".
 # Usa XDG_CURRENT_DESKTOP (standard freedesktop) con fallback su
@@ -79,4 +111,15 @@ verify_sha256() {
         rm -f "$file"
         exit 1
     fi
+}
+
+# Vero se <binario> esiste ed è alla versione pinnata (cercata nell'output di
+# '<binario> [argomenti]', di default --version). Così alzare il pin aggiorna
+# davvero, e una copia altrove nel PATH non fa saltare l'installazione nel path
+# atteso. Uso: has_pinned_version /usr/local/bin/act "$ACT_VERSION"
+has_pinned_version() {
+    local bin="$1" version="$2"
+    shift 2
+    [ $# -gt 0 ] || set -- --version
+    [ -x "$bin" ] && [[ "$("$bin" "$@" 2>&1)" == *"$version"* ]]
 }
