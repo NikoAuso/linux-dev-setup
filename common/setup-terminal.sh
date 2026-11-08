@@ -104,7 +104,9 @@ ok "Starship installato e configurato"
 step "JetBrainsMono Nerd Font (icone per prompt e eza)"
 FONT_DIR="$HOME/.local/share/fonts/JetBrainsMonoNerd"
 FONT_OK=1
-if ! fc-list 2>/dev/null | grep -qi "JetBrainsMono Nerd"; then
+# Niente grep -q: uscirebbe al primo match, fc-list prenderebbe SIGPIPE e con
+# pipefail la pipeline fallirebbe (141), riscaricando un font già presente.
+if ! fc-list 2>/dev/null | grep -i "JetBrainsMono Nerd" >/dev/null; then
     mkdir -p "$FONT_DIR"
     # Versione pinnata + checksum: aggiornali insieme quando bumpi la release.
     NERDFONT_VERSION="3.4.0"
