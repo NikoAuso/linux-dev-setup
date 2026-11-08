@@ -89,7 +89,7 @@ in
     # desktop  — blocco 'desktop' (commenta la riga per escluderli)
     google-chrome postman telegram-desktop vlc megasync
     vscode          # blocco 'vscode'
-    jetbrains-toolbox  # blocco 'jetbrains'
+    # jetbrains-toolbox  # blocco 'jetbrains': opt-in, togli il commento per installarlo
   ];
 
   # Nerd Font (JetBrainsMono) — blocco 'terminal'
