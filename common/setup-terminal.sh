@@ -49,7 +49,7 @@ if ! has_pinned_version /usr/local/bin/starship "$STARSHIP_VERSION"; then
     rm -f /tmp/starship.tar.gz /tmp/starship
 fi
 write_bashrc_d starship << 'EOF'
-eval "$(starship init bash)"
+[ "$TERM" != "dumb" ] && eval "$(starship init bash)"
 EOF
 
 mkdir -p "$HOME/.config"
