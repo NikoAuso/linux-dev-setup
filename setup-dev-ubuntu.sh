@@ -316,11 +316,15 @@ if [ "$WITH_APACHE" = 1 ]; then
 EOF
     sudo a2enconf dev-allowoverride
 
-    # Solo su localhost: i siti di sviluppo (e phpMyAdmin) non vanno sulla LAN
-    sudo sed -i -E 's/^(\s*)Listen (80|443)$/\1Listen 127.0.0.1:\2/' /etc/apache2/ports.conf
+    # Solo su localhost: i siti di sviluppo (e phpMyAdmin) non vanno sulla LAN.
+    # Porte 8008/8443 invece di 80/443: queste restano ai Caddy dei progetti in
+    # Docker (es. proviamo). Le regex accettano anche la vecchia config 127.0.0.1:80/443.
+    sudo sed -i -E 's/^(\s*)Listen (127\.0\.0\.1:)?80$/\1Listen 127.0.0.1:8008/; s/^(\s*)Listen (127\.0\.0\.1:)?443$/\1Listen 127.0.0.1:8443/' /etc/apache2/ports.conf
+    sudo sed -i 's/^<VirtualHost \*:80>$/<VirtualHost *:8008>/' /etc/apache2/sites-available/000-default.conf
+    sudo sed -i -E 's/^(\s*)<VirtualHost _default_:443>$/\1<VirtualHost _default_:8443>/' /etc/apache2/sites-available/default-ssl.conf
     sudo systemctl restart apache2
     ok "Apache2 installato e configurato"
-    done_item "Apache2 + moduli (rewrite, ssl, headers), solo su 127.0.0.1"
+    done_item "Apache2 + moduli (rewrite, ssl, headers), solo su 127.0.0.1:8008 e :8443"
 fi
 
 # ── PHPMYADMIN ────────────────────────────────
@@ -351,9 +355,9 @@ if [ "$WITH_PHPMYADMIN" = 1 ]; then
 EOF
     sudo a2enconf dev-phpmyadmin-local
     sudo systemctl restart apache2
-    ok "phpMyAdmin installato — accessibile su http://localhost/phpmyadmin"
+    ok "phpMyAdmin installato — accessibile su http://localhost:8008/phpmyadmin"
     info "Login con credenziali MySQL. root usa auth_socket: imposta una password root con 'sudo mysql_secure_installation' o crea un utente dedicato per accedere"
-    done_item "phpMyAdmin (http://localhost/phpmyadmin)"
+    done_item "phpMyAdmin (http://localhost:8008/phpmyadmin)"
 fi
 
 # ── MAILPIT ──────────────────────────────────

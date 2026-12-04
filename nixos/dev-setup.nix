@@ -156,6 +156,8 @@ in
     adminAddr = "admin@localhost";
     virtualHosts."localhost" = {
       documentRoot = "/var/www/html";
+      # Solo localhost e porta 8008: 80/443 restano ai Caddy dei progetti in Docker
+      listen = [ { ip = "127.0.0.1"; port = 8008; } ];
       # AllowOverride All solo per la DocumentRoot (abilita .htaccess dei progetti)
       extraConfig = ''
         <Directory "/var/www/html">
