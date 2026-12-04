@@ -25,7 +25,7 @@ in modo **idempotente** (rilanciabile senza rompere nulla).
 - Docker + Docker Compose (rotazione dei log dei container, porte pubblicate solo su `127.0.0.1`)
 - Docker Desktop (opt-in con `--dockerdesktop`, richiede KVM)
 - Apache (httpd/apache2) con moduli rewrite/ssl/headers, in ascolto solo su `127.0.0.1`
-- phpMyAdmin (accessibile solo da localhost)
+- phpMyAdmin (solo da localhost, su Fedora `http://localhost:8008/phpMyAdmin`)
 - Mailpit (email testing locale: UI su `127.0.0.1:8025`, SMTP su `:1025` raggiungibile anche dai container via `host.docker.internal`) — `mail()` di PHP ci finisce dentro
 
 **Strumenti da terminale**
@@ -147,7 +147,7 @@ differenze specifiche della distro (nomi pacchetti, gestore, servizi).
 - **Logging**: ogni esecuzione salva l'output completo in `setup-<distro>-<timestamp>.log`.
 - **Verifica**: alla fine `verify.sh` controlla che i comandi principali rispondano e che i servizi siano attivi, segnalando in giallo ciò che manca. Se un controllo fallisce lo script esce con codice diverso da 0 e il riepilogo non dichiara successo.
 - **Idempotenza**: pacchetti già presenti vengono saltati; i binari pinnati (mailpit, lazygit, gitleaks, act, starship, cloudflared) si reinstallano in `/usr/local/bin` solo se manca la versione pinnata, quindi alzare il pin aggiorna davvero. La configurazione della shell sta in file gestiti `~/.bashrc.d/<nome>.sh`, riscritti a ogni esecuzione e caricati da una riga in `~/.bashrc` (Fedora la ha già di default).
-- **Rete**: Apache, phpMyAdmin, la UI di Mailpit e le porte pubblicate dai container ascoltano solo su `127.0.0.1`. L'unica eccezione è l'SMTP di Mailpit (`0.0.0.0:1025`), che i container raggiungono via host-gateway. Per mostrare un sito a un altro dispositivo usa `cloudflared`.
+- **Rete**: Apache (su Fedora porte `8008`/`8443`, così 80/443 restano ai Caddy dei progetti in Docker), phpMyAdmin, la UI di Mailpit e le porte pubblicate dai container ascoltano solo su `127.0.0.1`. L'unica eccezione è l'SMTP di Mailpit (`0.0.0.0:1025`), che i container raggiungono via host-gateway. Per mostrare un sito a un altro dispositivo usa `cloudflared`.
 - **KDE Plasma**: dove Akonadi ha già installato MariaDB, il blocco `mysql` lo riusa invece di installare `mysql-server` (che sarebbe in conflitto), senza rimuovere il backend di KDE PIM.
 - **Azioni post-setup** suggerite a fine run: `sudo mysql_secure_installation`, eventuali versioni PHP extra con `phpenv install <versione>`.
 

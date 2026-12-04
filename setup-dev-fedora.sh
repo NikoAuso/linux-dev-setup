@@ -326,8 +326,12 @@ if [ "$WITH_APACHE" = 1 ]; then
     sudo setsebool -P httpd_read_user_content 1
     # In ascolto solo su localhost: i siti di sviluppo (e phpMyAdmin) non vanno
     # sulla LAN, firewall o no. Per i test da altri dispositivi c'è cloudflared.
-    sudo sed -i 's/^Listen 80$/Listen 127.0.0.1:80/' /etc/httpd/conf/httpd.conf
-    sudo sed -i 's/^Listen 443 https$/Listen 127.0.0.1:443 https/' /etc/httpd/conf.d/ssl.conf
+    # Porte 8008/8443 invece di 80/443: queste restano ai Caddy dei progetti in
+    # Docker (es. proviamo). Entrambe sono già http_port_t per SELinux.
+    # Le regex accettano anche la vecchia config 127.0.0.1:80/443 (rilancio idempotente).
+    sudo sed -i -E 's/^Listen (127\.0\.0\.1:)?80$/Listen 127.0.0.1:8008/' /etc/httpd/conf/httpd.conf
+    sudo sed -i -E 's/^Listen (127\.0\.0\.1:)?443 https$/Listen 127.0.0.1:8443 https/' /etc/httpd/conf.d/ssl.conf
+    sudo sed -i 's/^<VirtualHost _default_:443>$/<VirtualHost _default_:8443>/' /etc/httpd/conf.d/ssl.conf
 
     # Abilita .htaccess (AllowOverride All) SOLO per la DocumentRoot, con un drop-in
     # in conf.d. Evita il 'sed' globale su httpd.conf che allargava l'override anche
@@ -340,7 +344,7 @@ if [ "$WITH_APACHE" = 1 ]; then
 EOF
     sudo systemctl restart httpd
     ok "Apache (httpd) installato e configurato"
-    done_item "Apache (httpd) + mod_rewrite + mod_ssl, solo su 127.0.0.1"
+    done_item "Apache (httpd) + mod_rewrite + mod_ssl, solo su 127.0.0.1:8008 e :8443"
 fi
 
 # ── PHPMYADMIN ────────────────────────────────
@@ -349,9 +353,9 @@ if [ "$WITH_PHPMYADMIN" = 1 ]; then
     # La conf del pacchetto (/etc/httpd/conf.d/phpMyAdmin.conf) ha già Require local
     sudo dnf install -y phpMyAdmin
     sudo systemctl restart httpd
-    ok "phpMyAdmin installato — accessibile su http://localhost/phpMyAdmin"
+    ok "phpMyAdmin installato — accessibile su http://localhost:8008/phpMyAdmin"
     info "Modifica /etc/phpMyAdmin/config.inc.php per configurare l'accesso"
-    done_item "phpMyAdmin (http://localhost/phpMyAdmin)"
+    done_item "phpMyAdmin (http://localhost:8008/phpMyAdmin)"
 fi
 
 # ── MAILPIT ──────────────────────────────────
