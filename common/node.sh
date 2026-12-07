@@ -39,17 +39,12 @@ EOF
 fi
 
 # Shell interattive: il comando nvm (una funzione, non ereditata dal login) e
-# node anche prima di un nuovo login. Lazy: la prima chiamata inizializza nvm.
+# node anche prima di un nuovo login. Niente wrapper lazy node/npm: gli snapshot
+# di shell (es. Claude Code) scartano le funzioni con prefisso '_', e node()
+# finiva per richiamare se stesso fino al segfault.
 write_bashrc_d nvm << 'EOF'
 export NVM_DIR="$HOME/.nvm"
-_load_nvm() {
-  unset -f nvm node npm npx _load_nvm
-  [ -s "$NVM_DIR/nvm.sh" ] && \. "$NVM_DIR/nvm.sh"
-  [ -s "$NVM_DIR/bash_completion" ] && \. "$NVM_DIR/bash_completion"
-}
-nvm()  { _load_nvm; nvm "$@"; }
-node() { _load_nvm; node "$@"; }
-npm()  { _load_nvm; npm "$@"; }
-npx()  { _load_nvm; npx "$@"; }
+command -v nvm >/dev/null 2>&1 || { [ -s "$NVM_DIR/nvm.sh" ] && \. "$NVM_DIR/nvm.sh"; }
+[ -s "$NVM_DIR/bash_completion" ] && \. "$NVM_DIR/bash_completion"
 EOF
 ok "Node.js LTS installato via nvm"
